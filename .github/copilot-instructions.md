@@ -1,111 +1,139 @@
+# Coding Standards
+
+All code changes and architectural decisions must strictly adhere to [coding_standards.md](../coding_standards.md).
+
 ## Project overview
 
-Angular 19 micro-frontend with **standalone components**, **OnPush change detection** and **signal-first** state management.
-Testing framework: **Jest** — do NOT replace with Karma + Jasmine and do NOT add Karma + Jasmine dependencies.
+Angular 20 micro-frontend with **standalone components**, **OnPush change detection**, **signal-first state** and **NgRx** feature state.
 
----
+Testing framework: **Jest** — do not replace it with Karma or Jasmine and do not add Karma/Jasmine dependencies.
+
+Linting uses the ESLint **flat config** (`eslint.config.mjs`).
 
 ## Before changing code
 
-- Read `package.json` and `angular.json` before any change.
-- Follow the existing coding style precisely.
-- Remove unused imports. Before removing a module import, verify it is not used in the template.
-- After changing a component, check the template, the spec file, and every usage of the component's public API.
-- Explain all breaking changes before modifying code.
-- Use English for all comments and documentation.
+- Read `package.json` and `project.json` before changing code.
+- Follow the existing project style precisely.
+- Remove unused imports. Before removing a module import, verify that it is not used in the template or public API.
+- After changing a component, check the component, template, spec, harness and every usage of the public API.
+- Explain breaking changes before modifying code.
+- Use English for comments and documentation.
 
 ### Import section order
-```
-Angular (@angular/core, @angular/common, @angular/forms, …)
+
+```text
+Angular (@angular/core, @angular/common, @angular/forms, ...)
 RxJS interop (@angular/core/rxjs-interop)
 RxJS (rxjs, rxjs/operators)
-Third-party (primeng/*, ngx-translate/*, file-saver, …)
+Third-party (primeng/*, ngx-translate/*, file-saver, ...)
 OneCX (@onecx/*)
 Local (src/app/*)
 ```
 
-### Module Imports
-- Between the sections, add a blank line.
-- Do not suggest legacy NgModules.
-- Avoid adding redundant template imports in spec files since standalone components self-contain their template dependencies.
-- If there are multiple imports from the same module, combine them into a single import statement and order them alphabetically.
+Separate sections with a blank line. Combine imports from the same module and keep them alphabetically ordered.
 
----
-
-## Angular 19 patterns (mandatory)
+## Angular 20 patterns
 
 ### Components
-- All components are **standalone** (`standalone: true` in `@Component`).
-- Always use **`ChangeDetectionStrategy.OnPush`**.
-- Use **`inject()`** for dependency injection — never inject via constructor parameters.
 
-### Component API — signals only
-| Decorator (old) | Modern equivalent |
-|---|---|
+- Components are standalone; set `standalone: true` explicitly.
+- Always use `ChangeDetectionStrategy.OnPush`.
+- Use `inject()` for dependency injection instead of constructor parameters.
+- Do not add `NgIf`, `NgForOf`, `NgSwitch`, `CommonModule` or `BrowserModule` when a standalone component can use Angular control flow or specific pipes/imports.
+
+### Component API
+
+| Existing decorator | Modern equivalent |
+| --- | --- |
 | `@Input()` | `input<T>()` / `input.required<T>()` |
 | `@Output() EventEmitter` | `output<T>()` |
-| Two-way `@Input()` + `@Output()` | `model<T>()` / `model.required<T>()` |
+| `@Input()` + `@Output()` | `model<T>()` / `model.required<T>()` |
 | `@ViewChild()` | `viewChild<T>()` |
 | `@ViewChildren()` | `viewChildren<T>()` |
+| `@ContentChildren()` | `contentChildren<T>()` |
 
-**Exception:** Remote components that implement `ocxRemoteComponent` / `ocxRemoteWebcomponent` keep `@Input()` as required by the web-component interface contract.
+The existing bookmark code still uses decorators and constructor state in dialog and remote-compatible components. Match the style of the file being changed until a dedicated API migration is requested.
 
-### Signals — local state
-- Writable state → `signal<T>(initialValue)` — always mark `readonly`.
-- Derived state → `computed(() => ...)` — always mark `readonly`.
-  - **`computed()` must be pure**: no side effects, no signal writes, no DOM access.
-- Side effects reacting to signal changes → `effect(() => ...)` in the constructor.
-  - Signal writes inside `effect()` are allowed in Angular 19.
+OneCX remote or dialog interfaces that explicitly require `@Input()`, `@Output()` or `@ViewChild()` keep that contract.
+
+### Signals
+
+- Writable state: `public readonly name = signal<T>(initialValue)`.
+- Derived state: `public readonly name = computed(() => ...)`.
+- `computed()` must be pure: no side effects, no signal writes and no DOM access.
+- React to signal changes with `effect()` only for explicit side effects.
 - Convert observables to signals with `toSignal()` from `@angular/core/rxjs-interop`.
+- Do not migrate the app to zoneless change detection.
 
-```typescript
-// ✅ correct
-public readonly count = signal(0)
-public readonly doubled = computed(() => this.count() * 2)
+### NgRx
 
-constructor() {
-  effect(() => {
-    if (this.visible()) this.resetState()  // side effect
-  })
-}
+- Dispatch typed actions for search, configuration, sorting, dialog and view-state changes.
+- Keep API calls and dialog orchestration in effects.
+- Derive component state through selectors and view models.
+- Keep the existing bookmark feature structure: actions, state, reducer, selectors, effects and view-model files.
+- Preserve the `bookmark-overview` and `bookmark-configure` feature boundaries.
 
-// ❌ wrong — side effects in computed
-public readonly headers = computed(() => {
-  this.resetState()  // throws NG0600 at runtime
-  return new HttpHeaders()
-})
-```
+### Observables
 
-### Observables & subscriptions
-- Prefer `toSignal()` over the `async` pipe for observable-to-template binding.
+- Prefer `toSignal()` over `async` pipe for observable-to-template binding when a signal is appropriate.
 - Use `takeUntilDestroyed(this.destroyRef)` for subscriptions that must be cleaned up.
-- Do **not** use `@UntilDestroy()` from `@ngneat/until-destroy` — use the Angular-native approach.
-- For cancellable HTTP calls use a `Subject` + `switchMap` pipeline (not a manual `Subscription` variable).
-- Single-emission HTTP calls (HTTP verbs that complete after one value) may use `.subscribe()` without explicit cleanup.
-- `EventEmitter` is only valid as an `@Output()` or where required by an external API contract (e.g. `ocx-slot [outputs]`). Use `Subject` for all other internal event streams.
+- Do not use `@UntilDestroy()` or manual `Subscription` variables.
+- Use `Subject` plus `switchMap` for cancellable HTTP calls.
+- Use `EventEmitter` only for `@Output()` or an external OneCX API contract.
 
 ### Templates
-- Use **`@if`**, **`@for`**, **`@switch`** — never `*ngIf`, `*ngFor`, `*ngSwitch`.
+
+- Use `@if`, `@for` and `@switch`; do not add `*ngIf`, `*ngFor` or `*ngSwitch`.
 - Extract conditions with more than one operand into named `computed()` signals.
-- Bind signal values directly: `[prop]="mySignal()"`. Use `async` pipe only for observables not converted to signals.
+- Bind signal values directly: `[prop]="mySignal()"`.
+- Every interactive element should include an `id`, `[ariaLabel]` and `[pTooltip]` where applicable.
+- Use the bookmark ID convention: `bm_...`; calculated row IDs use `[id]` bindings.
 
-### Notifications (OneCX)
-- Use **`PortalMessageService`** from `@onecx/angular-integration-interface` for all user-visible messages.
-- Do **not** import `ToastModule` or place `<p-toast>` in component templates — the portal shell owns the global toast outlet.
+### Notifications
 
----
+- Use `PortalMessageService` from `@onecx/angular-integration-interface` for user-visible messages.
+- Do not import `ToastModule` or place `<p-toast>` in templates.
 
-## Testing (Jest)
+## PrimeNG and JSDOM polyfills
 
-- **100% coverage** (statements, branches, functions, lines) for all new or changed code.
-- Use `TestBed.createComponent()` — no shallow rendering, no `NO_ERRORS_SCHEMA`.
-- Do not stub templates via `overrideComponent({ set: { template: '' } })`.
-- Set signal inputs with **`fixture.componentRef.setInput('name', value)`**.
-- Trigger change detection and flush pending effects with **`fixture.detectChanges()`**.
-  - Prefer `fixture.detectChanges()` over `TestBed.flushEffects()` in zone-based (Karma) tests.
-- Use **`spyOn(...).and.callThrough()`** when the spy must also execute the real implementation.
-- Test **one behaviour per `it()` block** — do not combine unrelated assertions.
-- Name tests: `should <behaviour> when <condition>`.
-- Verify that a method or signal exists in the source before writing a test for it.
-- Mock services with `jest.fn()` or `{ provide: X, useValue: mockObj }`.
+- The project uses PrimeNG 20 and Angular 20 patterns.
+- JSDOM browser globals are configured centrally in `setup-jest.ts`.
+- Global mocks include `ResizeObserver`, `matchMedia`, `BroadcastChannel`, `HTMLElement.prototype.ariaLabel` and OneCX testing helpers.
+- Do not repeat browser globals or OneCX test-environment setup in individual spec files.
+- Use `provideNoopAnimations()` for components that require PrimeNG animations.
+
+## Shared utilities
+
+- Keep existing shared utility methods in `src/app/shared/utils/utils.ts` or the matching utility file.
+- Preserve `Utils` static methods instead of replacing them with standalone exports when existing code or tests depend on `Utils`.
+
+## Slot mechanism
+
+- Inject `SlotService` and check whether a slot consumer is registered before rendering a slot.
+- Event data returned through `ocx-slot [outputs]` uses `EventEmitter`.
+- Subscribe to slot emitters with `takeUntilDestroyed(this.destroyRef)`.
+
+## Remote components
+
+- Components in `src/app/remotes/` implement `ocxRemoteComponent` and `ocxRemoteWebcomponent`.
+- Keep `@Input()` for the remote configuration setter required by the web-component contract.
+- Apply the supplied base URL to OneCX API configuration and initialize remote configuration consistently.
+
+## Testing with Jest
+
+- 100% coverage is required for statements, branches, functions and lines in new or changed code.
+- Use `TestBed.createComponent()`; do not use shallow rendering or `NO_ERRORS_SCHEMA`.
+- Do not stub templates with `overrideComponent({ set: { template: '' } })`.
+- Set signal inputs with `fixture.componentRef.setInput('name', value)`.
+- Trigger change detection with `fixture.detectChanges()`.
+- Use `jest.fn()`, `jest.spyOn()` and typed mocks.
+- Mock services with typed objects containing `jest.fn()` or a typed `{ provide: X, useValue: mockObj }` provider.
+- Reset mock call counters and reapply default return values in `beforeEach()`.
+- Test one behaviour per `it()` block.
+- Name tests `should <behaviour> when <condition>`.
+- Verify a method or signal exists before writing a test for it.
+- Use `providePermissionService()` and `provideTranslateTestingService()` for OneCX components.
+- Use `TestbedHarnessEnvironment` and existing `*.harness.ts` files for component interactions.
+
+For the complete project conventions, component structure and examples, follow [coding_standards.md](../coding_standards.md).
 
